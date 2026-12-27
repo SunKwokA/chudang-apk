@@ -13,13 +13,153 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Ensure Android SDK & licenses
+      - name: Setup Android SDK
+        shell: bash
         run: |
           set -e
-          ANDROID_HOME="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
-          if [ ! -d "$ANDROID_HOME/platforms" ] \vert{}\vert{} [ ! -d "$ANDROID_HOME/build-tools" ]; then
-            mkdir -p "$ANDROID_HOME/cmdline-tools"
-            if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-              curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
-              unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
-              mv /tmp/cmdtools/
+          SDK_DIR="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/cmdtools.zip"
+          unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$SDK_DIR/cmdline-tools"
+          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Create minimal WebView project & build debug APK
+        shell: bash
+        run: |
+          set -e
+          APP_DIR="$RUNNER_TEMP/webview-app"
+          mkdir -p "$APP_DIR/app/src/main/java/com/chudang/thuchi" \
+                   "$APP_DIR/app/src/main/res/values"
+
+          cat > "$APP_DIR/settings.gradle" <<'EOF'
+          rootProject.name = "ChuDangThuChi"
+          include ':app'
+          EOF
+
+          cat > "$APP_DIR/build.gradle" <<'EOF'
+          buildscript {
+            repositories {
+              google()
+              mavenCentral()
+            }
+            dependencies {
+              classpath 'com.android.tools.build:gradle:8.5.2'
+            }
+          }
+          allprojects {
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+
+          cat > "$APP_DIR/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat > "$APP_DIR/app/build.gradle" <<'EOF'
+          plugins {
+            id 'com.android.application'
+          }
+          android {
+            namespace 'com.chudang.thuchi'
+            compileSdk 34
+            defaultConfig {
+              applicationId "com.chudang.thuchi"
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+            buildTypes {
+              debug {
+                debuggable true
+              }
+            }
+          }
+          EOF
+
+          cat > "$APP_DIR/app/src/main/res/values/strings.xml" <<'EOF'
+          <resources>
+            <string name="app_name">Chú Đăng Thu Chi</string>
+          </resources>
+          EOF
+
+          cat > "$APP_DIR/app/src/main/AndroidManifest.xml" <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application
+              android:label="@string/app_name"
+              android:usesCleartextTraffic="false"
+              android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > "$APP_DIR/app/src/main/java/com/chudang/thuchi/MainActivity.java" <<'EOF'
+          package com.chudang.thuchi;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+            private WebView webView;
+
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              webView = new WebView(this);
+              setContentView(webView);
+
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setLoadWithOverviewMode(true);
+              s.setUseWideViewPort(true);
+
+              webView.setWebViewClient(new WebViewClient());
+              webView.loadUrl("https://sunkwoka.github.io/chudang-thuchi/");
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+              } else {
+                super.onBackPressed();
+              }
+            }
+          }
+          EOF
+
+          printf "sdk.dir=%s\n" "$ANDROID_HOME" > "$APP_DIR/local.properties"
+          gradle -p "$APP_DIR" assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chudang-thuchi-apk
+          path: /home/runner/work/_temp/webview-app/app/build/outputs/apk/debug/app-debug.apk
