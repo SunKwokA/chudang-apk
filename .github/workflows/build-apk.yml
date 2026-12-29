@@ -31,28 +31,27 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Create minimal WebView project & build debug APK
+      - name: Build offline WebView debug APK
         shell: bash
         run: |
           set -e
           APP_DIR="$RUNNER_TEMP/webview-app"
           mkdir -p "$APP_DIR/app/src/main/java/com/chudang/thuchi" \
                    "$APP_DIR/app/src/main/res/values" \
+                   "$APP_DIR/app/src/main/assets" \
                    "$APP_DIR/app/src/main/res/mipmap-mdpi" \
                    "$APP_DIR/app/src/main/res/mipmap-hdpi" \
                    "$APP_DIR/app/src/main/res/mipmap-xhdpi" \
                    "$APP_DIR/app/src/main/res/mipmap-xxhdpi" \
                    "$APP_DIR/app/src/main/res/mipmap-xxxhdpi"
 
-          # Tải icon.jpg từ repo web và chia ra các mật độ mipmap
-          curl -fsSL "https://sunkwoka.github.io/chudang-thuchi/icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
-          if command -v convert >/dev/null 2>&1; then
-            convert "$RUNNER_TEMP/icon.jpg" -resize 48x48^ -gravity center -extent 48x48   "$APP_DIR/app/src/main/res/mipmap-mdpi/ic_launcher.png"
-            convert "$RUNNER_TEMP/icon.jpg" -resize 72x72^ -gravity center -extent 72x72   "$APP_DIR/app/src/main/res/mipmap-hdpi/ic_launcher.png"
-            convert "$RUNNER_TEMP/icon.jpg" -resize 96x96^ -gravity center -extent 96x96   "$APP_DIR/app/src/main/res/mipmap-xhdpi/ic_launcher.png"
-            convert "$RUNNER_TEMP/icon.jpg" -resize 144x144^ -gravity center -extent 144x144 "$APP_DIR/app/src/main/res/mipmap-xxhdpi/ic_launcher.png"
-            convert "$RUNNER_TEMP/icon.jpg" -resize 192x192^ -gravity center -extent 192x192 "$APP_DIR/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
-          elif command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
+          BASE_URL="https://sunkwoka.github.io/chudang-thuchi"
+          curl -fsSL "$BASE_URL/index.html" -o "$APP_DIR/app/src/main/assets/index.html"
+          curl -fsSL "$BASE_URL/logo.jpg" -o "$APP_DIR/app/src/main/assets/logo.jpg"
+          curl -fsSL "$BASE_URL/icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
+          cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/assets/icon.jpg"
+
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
             python3 - <<PY
           from PIL import Image, ImageOps
           src = Image.open("$RUNNER_TEMP/icon.jpg").convert("RGBA")
@@ -128,20 +127,12 @@ jobs:
           </resources>
           EOF
 
-          if [ -f "$APP_DIR/app/src/main/res/mipmap-mdpi/ic_launcher.png" ]; then
-            ICON_REF="@mipmap/ic_launcher"
-          else
-            ICON_REF="@mipmap/ic_launcher"
-          fi
-
-          cat > "$APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
+          cat > "$APP_DIR/app/src/main/AndroidManifest.xml" <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET" />
             <application
               android:label="@string/app_name"
-              android:icon="${ICON_REF}"
-              android:roundIcon="${ICON_REF}"
-              android:usesCleartextTraffic="false"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher"
               android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity
                 android:name=".MainActivity"
@@ -178,11 +169,12 @@ jobs:
               s.setJavaScriptEnabled(true);
               s.setDomStorageEnabled(true);
               s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(true);
               s.setLoadWithOverviewMode(true);
               s.setUseWideViewPort(true);
 
               webView.setWebViewClient(new WebViewClient());
-              webView.loadUrl("https://sunkwoka.github.io/chudang-thuchi/");
+              webView.loadUrl("file:///android_asset/index.html");
             }
 
             @Override
