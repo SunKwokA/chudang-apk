@@ -1,0 +1,145 @@
+name: Build WebView APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          set -e
+          SDK_DIR="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/cmdtools.zip"
+          unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$SDK_DIR/cmdline-tools"
+          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build offline WebView debug APK
+        shell: bash
+        env:
+          BASE_URL: https://sunkwoka.github.io/chudang-thuchi/
+        run: |
+          set -e
+          APP_DIR="$RUNNER_TEMP/webview-app"
+          mkdir -p "$APP_DIR/app/src/main/java/com/chudang/thuchi" \
+                   "$APP_DIR/app/src/main/res/values" \
+                   "$APP_DIR/app/src/main/assets" \
+                   "$APP_DIR/app/src/main/res/mipmap-mdpi" \
+                   "$APP_DIR/app/src/main/res/mipmap-hdpi" \
+                   "$APP_DIR/app/src/main/res/mipmap-xhdpi" \
+                   "$APP_DIR/app/src/main/res/mipmap-xxhdpi" \
+                   "$APP_DIR/app/src/main/res/mipmap-xxxhdpi"
+
+          curl -fsSL "${BASE_URL}index.html" -o "$APP_DIR/app/src/main/assets/index.html"
+          curl -fsSL "${BASE_URL}logo.jpg" -o "$APP_DIR/app/src/main/assets/logo.jpg" || true
+          curl -fsSL "${BASE_URL}icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
+          cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/assets/icon.jpg"
+
+          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/res/$d/ic_launcher.jpg"
+          done
+
+          cat > "$APP_DIR/settings.gradle" <<'EOF'
+          rootProject.name = "ChuDangThuChi"
+          include ':app'
+          EOF
+
+          cat > "$APP_DIR/build.gradle" <<'EOF'
+          buildscript {
+            repositories { google(); mavenCentral() }
+            dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+          }
+          allprojects {
+            repositories { google(); mavenCentral() }
+          }
+          EOF
+
+          cat > "$APP_DIR/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat > "$APP_DIR/app/build.gradle" <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.chudang.thuchi'
+            compileSdk 34
+            defaultConfig {
+              applicationId "com.chudang.thuchi"
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+            buildTypes { debug { debuggable true } }
+          }
+          EOF
+
+          cat > "$APP_DIR/app/src/main/res/values/strings.xml" <<'EOF'
+          <resources><string name="app_name">Chú Đăng Thu Chi</string></resources>
+          EOF
+
+          cat > "$APP_DIR/app/src/main/AndroidManifest.xml" <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application
+              android:label="@string/app_name"
+              android:icon="@mipmap/ic_launcher"
+              android:roundIcon="@mipmap/ic_launcher"
+              android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > "$APP_DIR/app/src/main/java/com/chudang/thuchi/MainActivity.java" <<'EOF'
+          package com.chudang.thuchi;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          public class MainActivity extends Activity {
+            private WebView webView;
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              webView = new WebView(this);
+              setContentView(webView);
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(true);
+              webView.setWebViewClient(new WebViewClient());
+              webView.loadUrl("file:///android_asset/index.html");
+            }
+          }
+          EOF
+
+          printf "sdk.dir=%s\n" "$ANDROID_HOME" > "$APP_DIR/local.properties"
+          gradle -p "$APP_DIR" assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: chudang-thuchi-apk
+          path: /home/runner/work/_temp/webview-app/app/build/outputs/apk/debug/app-debug.apk
