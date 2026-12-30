@@ -30,8 +30,6 @@ jobs:
 
       - name: Build offline WebView debug APK
         shell: bash
-        env:
-          BASE_URL: https://sunkwoka.github.io/chudang-thuchi/
         run: |
           set -e
           APP_DIR="$RUNNER_TEMP/webview-app"
@@ -44,10 +42,38 @@ jobs:
                    "$APP_DIR/app/src/main/res/mipmap-xxhdpi" \
                    "$APP_DIR/app/src/main/res/mipmap-xxxhdpi"
 
-          curl -fsSL "${BASE_URL}index.html" -o "$APP_DIR/app/src/main/assets/index.html"
-          curl -fsSL "${BASE_URL}logo.jpg" -o "$APP_DIR/app/src/main/assets/logo.jpg" || true
-          curl -fsSL "${BASE_URL}icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
+          BASE_URL="https://sunkwoka.github.io/chudang-thuchi"
+          curl -fsSL "$BASE_URL/index.html" -o "$APP_DIR/app/src/main/assets/index.html"
+          curl -fsSL "$BASE_URL/logo.jpg" -o "$APP_DIR/app/src/main/assets/logo.jpg" || true
+          curl -fsSL "$BASE_URL/icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
           cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/assets/icon.jpg"
+
+          cat <<'EOF' >> "$APP_DIR/app/src/main/assets/index.html"
+          <script>
+          (function () {
+            function dotNumber(str) {
+              var s = String(str || "").replace(/\./g, "");
+              if (!/^-?\d+$/.test(s)) return str;
+              var neg = s[0] === "-" ? "-" : "";
+              var digits = neg ? s.slice(1) : s;
+              return neg + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+            }
+            document.addEventListener("input", function (e) {
+              var el = e.target;
+              if (!el || el.tagName !== "INPUT") return;
+              var boxText = (el.parentElement && el.parentElement.innerText || "").toLowerCase();
+              var ph = (el.placeholder || "").toLowerCase();
+              if (boxText.indexOf("số tiền") === -1 && ph.indexOf("số tiền") === -1) return;
+              if (/[+\-*/()]/.test(el.value)) return;
+              var formatted = dotNumber(el.value);
+              if (formatted !== el.value) {
+                el.value = formatted;
+                el.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+            }, true);
+          })();
+          </script>
+          EOF
 
           for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/res/$d/ic_launcher.jpg"
