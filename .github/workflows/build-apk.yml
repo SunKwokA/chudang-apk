@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -50,6 +50,131 @@ jobs:
           curl -fsSL "$BASE_URL/logo.jpg" -o "$APP_DIR/app/src/main/assets/logo.jpg"
           curl -fsSL "$BASE_URL/icon.jpg" -o "$RUNNER_TEMP/icon.jpg"
           cp "$RUNNER_TEMP/icon.jpg" "$APP_DIR/app/src/main/assets/icon.jpg"
+
+          # Tự thêm dấu chấm hàng nghìn/triệu cho ô Số tiền (giữ hỗ trợ +, -, *, / và nút +/-k)
+          python3 - <<PY
+          from pathlib import Path
+
+          p = Path("$APP_DIR/app/src/main/assets/index.html")
+          html = p.read_text(encoding="utf-8", errors="ignore")
+
+          patch = """
+          <script id="cd-money-dot-patch">
+          (function () {
+            function formatViDots(digits) {
+              if (!digits) return "";
+              return digits.replace(/\\B(?=(\\d{3})+(?!\\d))/g, ".");
+            }
+
+            function findAmountInput() {
+              const inputs = Array.from(document.querySelectorAll("input"));
+              for (const el of inputs) {
+                const id = (el.id || "").toLowerCase();
+                const name = (el.name || "").toLowerCase();
+                const ph = (el.placeholder || "").toLowerCase();
+                if (id.includes("amount") || id.includes("money") || name.includes("amount") || ph.includes("số tiền")) {
+                  return el;
+                }
+              }
+              const labels = Array.from(document.querySelectorAll("label, div, span, p"));
+              for (const lb of labels) {
+                const t = (lb.textContent || "").trim();
+                if (t.includes("Số tiền (hỗ trợ")) {
+                  const box = lb.parentElement;
+                  if (box) {
+                    const inp = box.querySelector("input");
+                    if (inp) return inp;
+                  }
+                }
+              }
+              return inputs.find(el => el.type === "number") || null;
+            }
+
+            function formatExprDots(val) {
+              if (!val) return "";
+              const trimmed = val.trim();
+              if (/^-?\\d+(?:\\.\\d+)*$/.test(trimmed)) {
+                const neg = trimmed.startsWith("-") ? "-" : "";
+                const digits = trimmed.replace(/[^\\d]/g, "");
+                return neg + formatViDots(digits);
+              }
+              return val.replace(/(\\d{4,})/g, (m) => formatViDots(m));
+            }
+
+            let guard = false;
+            function attach() {
+              const inp = findAmountInput();
+              if (!inp || inp.dataset.cdDotBound) return;
+              inp.dataset.cdDotBound = "1";
+              if (inp.type === "number") {
+                try { inp.type = "text"; } catch (e) {}
+              }
+              inp.setAttribute("inputmode", "decimal");
+
+              const syncDisplay = () => {
+                if (guard) return;
+                guard = true;
+                const formatted = formatExprDots(inp.value);
+                if (formatted !== inp.value) {
+                  inp.value = formatted;
+                  inp.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                guard = false;
+              };
+
+              inp.addEventListener("input", () => {
+                if (guard) return;
+                const raw = inp.value;
+                if (/[+\\-*/()]/.test(raw)) return;
+                const digits = raw.replace(/[^\\d]/g, "");
+                const formatted = formatViDots(digits);
+                if (formatted !== raw) {
+                  guard = true;
+                  inp.value = formatted;
+                  inp.setSelectionRange(formatted.length, formatted.length);
+                  guard = false;
+                }
+              });
+
+              inp.addEventListener("blur", syncDisplay);
+
+              const obs = new MutationObserver(() => {
+                if (!guard && document.activeElement !== inp) {
+                  syncDisplay();
+                }
+              });
+              obs.observe(inp, { attributes: true, attributeFilter: ["value"] });
+
+              document.addEventListener("click", (ev) => {
+                const btn = ev.target.closest("button");
+                if (!btn) return;
+                const txt = (btn.textContent || "").trim();
+                if (/^[+-]\\d+k$/i.test(txt) || txt.includes("Tính")) {
+                  setTimeout(syncDisplay, 30);
+                }
+              }, true);
+
+              syncDisplay();
+            }
+
+            const rootObs = new MutationObserver(attach);
+            rootObs.observe(document.documentElement, { childList: true, subtree: true });
+            if (document.readyState === "loading") {
+              document.addEventListener("DOMContentLoaded", attach);
+            } else {
+              attach();
+            }
+          })();
+          </script>
+          """
+
+          if "cd-money-dot-patch" not in html:
+              if "</body>" in html:
+                  html = html.replace("</body>", patch + "\\n</body>", 1)
+              else:
+                  html = html + patch
+              p.write_text(html, encoding="utf-8")
+          PY
 
           if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
             python3 - <<PY
@@ -192,7 +317,7 @@ jobs:
           gradle -p "$APP_DIR" assembleDebug --no-daemon
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: chudang-thuchi-apk
           path: /home/runner/work/_temp/webview-app/app/build/outputs/apk/debug/app-debug.apk
